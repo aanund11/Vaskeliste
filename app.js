@@ -2,8 +2,6 @@
 (function () {
   'use strict';
 
-  const { CHARACTERS, LEVELS, characterSVG } = window.VaskChars;
-
   const MEMBERS = [
     { id: 'alexander', name: 'Alexander' },
     { id: 'olav', name: 'Olav' },
@@ -13,6 +11,9 @@
   const DEFAULT_ZONES = ['Bad nede', 'Bad oppe', 'Kjøkken', 'Fellesareal'];
   const DEFAULT_PRIORITY = [1, 0, 2, 3]; // Bad oppe, Bad nede, Kjøkken, Fellesareal
   const AWAY_MIN_DAYS = 4; // borte minst 4 av ukas 7 dager = borte den uka
+  const NTFY_APP_STORE = 'https://apps.apple.com/no/app/ntfy/id1625396347';
+  const NTFY_SERVER = 'https://ntfy.sh';
+  const LEVELS = { shiny: 'Skinnende ren', clean: 'Ren', meh: 'Litt sliten', dirty: 'Skitten og sur' };
 
   // ─── Små hjelpere ──────────────────────────────────────────────────────────
   const $ = (s, r = document) => r.querySelector(s);
@@ -96,17 +97,6 @@
     return { before: weekIdx < 0, weekIdx, weekInPeriod: w % 2, start, normal, zones, away, skipped: prio.slice(present.length) };
   }
 
-  function normalizePhone(raw) {
-    const digits = String(raw).replace(/[^\d+]/g, '');
-    if (/^\d{8}$/.test(digits)) return '+47' + digits;
-    if (/^0047\d{8}$/.test(digits)) return '+' + digits.slice(2);
-    return digits;
-  }
-  function formatPhone(p) {
-    const m = /^\+47(\d{3})(\d{2})(\d{3})$/.exec(p || '');
-    return m ? `${m[1]} ${m[2]} ${m[3]}` : (p || '');
-  }
-
   // ─── Datalag: Supabase eller demo ─────────────────────────────────────────
   function supabaseApi(cfg) {
     const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, { auth: { persistSession: false } });
@@ -115,22 +105,27 @@
       demo: false,
       async load() {
         const [members, zones, settings, completions, absences] = await Promise.all([
-          sb.from('members').select('*').then(ok),
+          sb.from('members').select('id,name').then(ok),
           sb.from('zones').select('*').order('id').then(ok),
           sb.from('settings').select('*').eq('id', 1).single().then(ok),
           sb.from('completions').select('*').then(ok),
           sb.from('absences').select('*').order('from_date').then(ok),
         ]);
         return {
-          members: members.map((m) => ({ id: m.id, name: m.name, phone: m.phone, character: m.character })),
+          members: members.map((m) => ({ id: m.id, name: m.name })),
           zones: zones.map((z) => ({ id: z.id, name: z.name, tasks: Array.isArray(z.tasks) ? z.tasks : [] })),
-          settings: { startMonday: settings.start_monday, startZones: settings.start_zones, priority: settings.priority || DEFAULT_PRIORITY },
+          settings: {
+            startMonday: settings.start_monday,
+            startZones: settings.start_zones,
+            priority: settings.priority || DEFAULT_PRIORITY,
+            ntfyPrefix: settings.ntfy_prefix || null,
+          },
           completions: completions.map((c) => ({ memberId: c.member_id, weekStart: c.week_start, zoneId: c.zone_id, completedAt: c.completed_at })),
           absences: absences.map((a) => ({ id: a.id, memberId: a.member_id, from: a.from_date, to: a.to_date })),
         };
       },
       async saveMember(m) {
-        ok(await sb.from('members').upsert({ id: m.id, name: m.name, phone: m.phone, character: m.character, updated_at: new Date().toISOString() }));
+        ok(await sb.from('members').upsert({ id: m.id, name: m.name, updated_at: new Date().toISOString() }));
       },
       async complete(memberId, weekStart, zoneId) {
         ok(await sb.from('completions').insert({ member_id: memberId, week_start: weekStart, zone_id: zoneId }));
@@ -155,7 +150,7 @@
   }
 
   function demoApi() {
-    const KEY = 'vask.demo.v2';
+    const KEY = 'vask.demo.v3';
     const DEMO_TASKS = [
       ['Vask toalett, inkludert under setet', 'Vask vask og speil', 'Skrubb dusjen og fjern hår fra sluket', 'Tøm søppel', 'Vask gulvet'],
       ['Vask toalett, inkludert under setet', 'Vask vask og speil', 'Skrubb dusjen og fjern hår fra sluket', 'Tøm søppel', 'Vask gulvet'],
@@ -168,13 +163,9 @@
       const wk = (n) => toISO(addDays(thisMonday, -7 * n));
       const at = (n, d) => addDays(thisMonday, -7 * n + d).toISOString();
       return {
-        members: [
-          { id: 'alexander', name: 'Alexander', phone: '+4740000001', character: 'kula' },
-          { id: 'olav', name: 'Olav', phone: '+4740000002', character: 'klossen' },
-          { id: 'simon', name: 'Simon', phone: '+4740000004', character: 'toppen' },
-        ],
+        members: [{ id: 'alexander', name: 'Alexander' }, { id: 'olav', name: 'Olav' }, { id: 'simon', name: 'Simon' }],
         zones: DEFAULT_ZONES.map((name, id) => ({ id, name, tasks: DEMO_TASKS[id] })),
-        settings: { startMonday: toISO(start), startZones: { alexander: 0, olav: 1, aanund: 2, simon: 3 }, priority: DEFAULT_PRIORITY },
+        settings: { startMonday: toISO(start), startZones: { alexander: 0, olav: 1, aanund: 2, simon: 3 }, priority: DEFAULT_PRIORITY, ntfyPrefix: 'vaskelista-demo' },
         completions: [
           { memberId: 'alexander', weekStart: wk(3), zoneId: 0, completedAt: at(3, 5) },
           { memberId: 'alexander', weekStart: wk(2), zoneId: 0, completedAt: at(2, 5) },
@@ -184,7 +175,6 @@
           { memberId: 'simon', weekStart: wk(2), zoneId: 3, completedAt: at(2, 4) },
         ],
         absences: [
-          // Eksempel: Olav er borte denne uka, Simon tar juleferie om tre uker
           { id: 'demo1', memberId: 'olav', from: toISO(addDays(thisMonday, -1)), to: toISO(addDays(thisMonday, 6)) },
           { id: 'demo2', memberId: 'simon', from: toISO(addDays(thisMonday, 19)), to: toISO(addDays(thisMonday, 33)) },
         ],
@@ -198,7 +188,7 @@
     return {
       demo: true,
       async load() { save(); return clone(db); },
-      async saveMember(m) { db.members = db.members.filter((x) => x.id !== m.id).concat([{ ...m }]); save(); },
+      async saveMember(m) { db.members = db.members.filter((x) => x.id !== m.id).concat([{ id: m.id, name: m.name }]); save(); },
       async complete(memberId, weekStart, zoneId) {
         if (weekStart !== weekContext().weekStart) throw new Error('Du kan bare krysse av for denne uka');
         if (db.completions.some((c) => c.memberId === memberId && c.weekStart === weekStart)) throw new Error('Allerede registrert');
@@ -218,7 +208,7 @@
       async adminCheck(pin) { return pin === PIN; },
       async adminSaveSettings(pin, startMonday, startZones, siteUrl, priority) {
         if (pin !== PIN) throw new Error('Feil PIN-kode');
-        db.settings = { startMonday, startZones, priority };
+        db.settings = { ...db.settings, startMonday, startZones, priority };
         save();
       },
       async adminSaveZone(pin, id, name, tasks) {
@@ -234,12 +224,13 @@
   const api = cfg.supabaseUrl && cfg.supabaseKey && window.supabase ? supabaseApi(cfg) : demoApi();
 
   // ─── Tilstand ──────────────────────────────────────────────────────────────
+  // view: home | kollektiv | admin | ntfy (varsler) ; ntfyFirst = vises rett etter første innlogging
   const state = {
     data: null,
     loadError: null,
     me: LS.get('vask.me'),
     view: 'home',
-    onboard: { step: 1, memberId: null, editing: false },
+    ntfyFirst: false,
     pin: SS.get('vask.pin'),
     modal: null,
     busy: false,
@@ -256,12 +247,9 @@
   const memberName = (id) => MEMBERS.find((m) => m.id === id)?.name || id;
   const zoneById = (id) => state.data.zones.find((z) => z.id === id) || { id, name: DEFAULT_ZONES[id], tasks: [] };
   const shortZone = (name) => (name.includes(',') ? name.split(',')[0] + ' m.m.' : name);
-  const charOf = (id) => {
-    const c = memberRow(id)?.character;
-    return c && CHARACTERS.some((x) => x.id === c) ? c : null;
-  };
   const completionFor = (id, weekStart) => state.data.completions.find((c) => c.memberId === id && c.weekStart === weekStart);
   const weekAssign = (monday) => assignment(state.data.settings, state.data.absences, monday);
+  const topicFor = (id) => (state.data.settings.ntfyPrefix ? `${state.data.settings.ntfyPrefix}-${id}` : null);
 
   /* Score: fullførte uker delt på uker man skulle vasket (uker man var borte teller ikke).
    * Inneværende uke teller først når den er fullført. */
@@ -286,19 +274,13 @@
       const t = (r - min) / (max - min);
       return t === 1 ? 'shiny' : t >= 0.5 ? 'clean' : t > 0 ? 'meh' : 'dirty';
     };
-    const key = (s) => [s.rate ?? -1, s.done];
-    const better = (a, b) => key(a)[0] > key(b)[0] || (key(a)[0] === key(b)[0] && key(a)[1] > key(b)[1]);
+    const better = (a, b) => (a.rate ?? -1) > (b.rate ?? -1) || ((a.rate ?? -1) === (b.rate ?? -1) && a.done > b.done);
     return stats
       .map((s) => ({ ...s, level: level(s.rate), rank: 1 + stats.filter((o) => better(o, s)).length }))
       .sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name, 'no'));
   }
-  const levelOf = (id) => scores().find((s) => s.id === id)?.level || 'clean';
 
-  function avatar(id, level, cls = '') {
-    const ch = charOf(id);
-    if (!ch) return `<span class="avatar avatar--empty ${cls}" aria-hidden="true">${esc(memberName(id)[0])}</span>`;
-    return `<span class="avatar ${cls}">${characterSVG(ch, level, { label: '' })}</span>`;
-  }
+  const initial = (id, cls = '') => `<span class="avatar ${cls}" aria-hidden="true">${esc(memberName(id)[0])}</span>`;
 
   // ─── Visninger ─────────────────────────────────────────────────────────────
   function render() {
@@ -315,9 +297,10 @@
 
     if (state.view === 'admin') {
       html += topbar() + viewAdmin();
-    } else if (!state.me || !memberRow(state.me) || state.onboard.editing) {
-      if (state.me && !memberRow(state.me) && state.onboard.step === 1) state.onboard = { step: 2, memberId: state.me, editing: false };
-      html += viewOnboard();
+    } else if (!state.me || !memberRow(state.me)) {
+      html += viewPick();
+    } else if (state.view === 'ntfy') {
+      html += topbar() + viewNtfy();
     } else {
       html += topbar() + tabs() + (state.view === 'kollektiv' ? viewKollektiv() : viewHome()) + footer();
     }
@@ -330,8 +313,7 @@
     const me = state.me && memberRow(state.me);
     return `<header class="topbar">
       <button class="brand" data-view="home">Vaskelista</button>
-      ${me ? `<button class="me-btn" data-action="edit-profile" aria-label="Endre profil">
-        ${avatar(me.id, levelOf(me.id), 'avatar--sm')}<span>${esc(me.name)}</span></button>` : ''}
+      ${me ? `<button class="me-btn" data-view="ntfy" aria-label="Varsler og innstillinger">${initial(me.id, 'avatar--sm')}<span>${esc(me.name)}</span></button>` : ''}
     </header>`;
   }
 
@@ -351,6 +333,58 @@
     return { big: '<1', unit: 'time igjen', tone: 'late' };
   }
 
+  function viewPick() {
+    return `<main class="onboard">
+      <header class="onboard-head">
+        <p class="label">Vaskelista</p>
+        <h1>Hvem er du?</h1>
+        <p>Velg navnet ditt. Telefonen husker deg til neste gang.</p>
+      </header>
+      <div class="pick-grid">${MEMBERS.map((m) => `
+        <button class="pick" data-pick="${m.id}">${initial(m.id, 'avatar--md')}<span class="pick-name">${esc(m.name)}</span></button>`).join('')}
+      </div>
+    </main>`;
+  }
+
+  function viewNtfy() {
+    const topic = topicFor(state.me);
+    const me = memberRow(state.me);
+    const first = state.ntfyFirst;
+    const topicBlock = topic
+      ? `<div class="copy-row"><code id="ntfy-topic">${esc(topic)}</code><button class="icon-btn" data-copy="${esc(topic)}">Kopier</button></div>`
+      : `<p class="field-error">Varsler er ikke satt opp i databasen ennå. Be Ånund kjøre den nye schema.sql.</p>`;
+    return `<main class="stack">
+      ${first ? '' : '<button class="linklike back" data-view="home">← Tilbake</button>'}
+      <header class="stack" style="gap:6px">
+        ${first ? `<p class="label">Velkommen, ${esc(me.name)}</p>` : ''}
+        <h1 class="page-title">Varsler</h1>
+        <p class="lead">Har du ikke trykket «Ferdig» innen søndag kl. 18, får du en automatisk (og svært dramatisk) påminnelse.</p>
+      </header>
+
+      <a class="btn btn--primary btn--big" href="${NTFY_APP_STORE}" target="_blank" rel="noopener">Last ned ntfy for å motta varslinger</a>
+
+      <section class="panel">
+        <h2>Når appen er installert</h2>
+        <ol class="steps-list">
+          <li>Kopier emnet ditt:${topicBlock}</li>
+          <li>Åpne ntfy, trykk <strong>+</strong> og lim inn emnet. La serveren stå som den er (ntfy.sh), og trykk <strong>Subscribe</strong>.</li>
+          <li>Tillat varsler når telefonen spør.</li>
+          <li>Send et testvarsel for å sjekke at det virker:
+            <button class="btn btn--ghost" data-action="ntfy-test" ${topic ? '' : 'disabled'}>Send testvarsel</button></li>
+        </ol>
+      </section>
+
+      <button class="btn ${first ? 'btn--primary' : 'btn--ghost'}" data-action="ntfy-done">${first ? 'Gå til vaskelista' : 'Ferdig'}</button>
+
+      ${first ? '' : `<section class="panel">
+        <h2>Personlig lenke</h2>
+        <p class="hint">Åpner siden som deg direkte, også på en ny telefon.</p>
+        <div class="copy-row"><code>${esc(siteUrl())}?m=${state.me}</code><button class="icon-btn" data-copy="${esc(siteUrl())}?m=${state.me}">Kopier</button></div>
+        <button class="linklike" data-action="switch-user">Ikke ${esc(me.name)}? Bytt person</button>
+      </section>`}
+    </main>`;
+  }
+
   function viewHome() {
     const ctx = weekContext();
     const a = weekAssign(ctx.monday);
@@ -358,7 +392,6 @@
     const range = `${fmtShort(ctx.monday)}–${fmtShort(ctx.sunday)}`;
     const head = `<p class="label">Uke ${ctx.weekNo} · ${range}</p>`;
 
-    // Borte denne uka
     if (a.zones[me] === null) {
       return `<main class="stack">
         <section class="zone-card zone-card--away">
@@ -454,20 +487,16 @@
     const ctx = weekContext();
     const a = weekAssign(ctx.monday);
     const rows = MEMBERS.map((m) => {
-      const row = memberRow(m.id);
       const z = a.before ? a.normal[m.id] : a.zones[m.id];
       const done = completionFor(m.id, ctx.weekStart);
       const pill = z === null ? `<span class="pill pill--away">Borte</span>`
         : a.before ? `<span class="pill">Starter snart</span>`
         : done ? `<span class="pill pill--done">Ferdig</span>`
         : `<span class="pill pill--todo">Ikke ferdig</span>`;
-      const phone = row?.phone
-        ? `<span class="phone"><span class="phone-num">${esc(formatPhone(row.phone))}</span><button class="icon-btn" data-copy="${esc(row.phone)}" aria-label="Kopier nummeret til ${esc(m.name)}">Kopier</button></span>`
-        : `<span class="phone">Ikke registrert</span>`;
       return `<li class="week-row">
-        ${avatar(m.id, levelOf(m.id), 'avatar--md')}
+        ${initial(m.id, 'avatar--md')}
         <div class="week-who"><strong>${esc(m.name)}${m.id === state.me ? ' <span class="muted">(deg)</span>' : ''}</strong>
-          <span class="week-zone">${z === null ? '–' : esc(zoneById(z).name)}</span>${phone}</div>
+          <span class="week-zone">${z === null ? '–' : esc(zoneById(z).name)}</span></div>
         ${pill}
       </li>`;
     }).join('');
@@ -492,66 +521,9 @@
     return `<ol class="board">${scores().map((s) => `
       <li class="board-row board-row--${s.level} ${s.id === state.me ? 'is-me' : ''}">
         <span class="board-rank">${s.rank}</span>
-        <span class="board-char">${charOf(s.id) ? characterSVG(charOf(s.id), s.level, { label: `${s.name}: ${LEVELS[s.level].toLowerCase()}` }) : `<span class="avatar avatar--empty avatar--lg">${esc(s.name[0])}</span>`}</span>
         <span class="board-info"><strong>${esc(s.name)}</strong><span class="board-level">${LEVELS[s.level]}</span></span>
         <span class="board-score"><b>${s.done}</b><small>av ${s.expected} uker</small></span>
       </li>`).join('')}</ol>`;
-  }
-
-  function viewOnboard() {
-    const ob = state.onboard;
-    if (ob.step === 1) {
-      return `<main class="onboard">
-        <header class="onboard-head">
-          <p class="label">Vaskelista</p>
-          <h1>Hvem er du?</h1>
-          <p>Velg navnet ditt. Telefonen husker deg til neste gang.</p>
-        </header>
-        <div class="pick-grid">${MEMBERS.map((m) => {
-          const row = memberRow(m.id);
-          return `<button class="pick" data-pick="${m.id}">
-            ${avatar(m.id, 'clean', 'avatar--md')}
-            <span class="pick-text"><span class="pick-name">${esc(m.name)}</span>
-            <span class="pick-sub">${row ? 'Registrert' : 'Ikke registrert'}</span></span>
-          </button>`;
-        }).join('')}</div>
-      </main>`;
-    }
-    const id = ob.memberId;
-    const row = memberRow(id);
-    const taken = Object.fromEntries((state.data.members || []).filter((m) => m.id !== id && m.character).map((m) => [m.character, m.name]));
-    const current = (row?.character && CHARACTERS.some((c) => c.id === row.character) ? row.character : null) || CHARACTERS.find((c) => !taken[c.id])?.id;
-    return `<main class="onboard">
-      <button class="linklike back" data-action="${ob.editing ? 'cancel-edit' : 'onboard-back'}">← Tilbake</button>
-      <h1>${row ? 'Profil' : `Hei, ${esc(memberName(id))}`}</h1>
-      <p class="lead">${row ? 'Endre nummeret eller figuren din.' : 'Legg inn nummeret ditt og velg en figur. Dette gjør du bare én gang.'}</p>
-      <form id="profile-form" class="stack" novalidate>
-        <div class="field">
-          <label for="phone">Telefonnummer</label>
-          <input id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="912 34 567" value="${esc(formatPhone(row?.phone || ''))}" required>
-          <p class="hint">Har du ikke vasket innen søndag kl. 14, får du en automatisk påminnelse på melding. Nummeret vises også for de andre.</p>
-          <p class="field-error" id="phone-error" hidden></p>
-        </div>
-        <fieldset class="field">
-          <legend>Figur på scoreboardet</legend>
-          <div class="char-grid">${CHARACTERS.map((c) => `
-            <label class="char-opt ${taken[c.id] ? 'is-taken' : ''}">
-              <input type="radio" name="character" value="${c.id}" ${c.id === current ? 'checked' : ''} ${taken[c.id] ? 'disabled' : ''}>
-              ${characterSVG(c.id, 'clean', { label: c.name })}
-              <span class="char-name">${c.name}</span>
-              ${taken[c.id] ? `<span class="char-taken">${esc(taken[c.id])}</span>` : ''}
-            </label>`).join('')}</div>
-          <p class="hint">Figuren blir blankere jo mer du vasker, og skitnere hvis du lar det gå.</p>
-        </fieldset>
-        <button type="submit" class="btn btn--primary btn--big" ${state.busy ? 'disabled' : ''}>${row ? 'Lagre' : 'Fortsett'}</button>
-      </form>
-      ${row && ob.editing ? `<section class="panel">
-        <h2>Personlig lenke</h2>
-        <p class="hint">Åpner siden som deg direkte, også på en ny telefon.</p>
-        <div class="copy-row"><code>${esc(siteUrl())}?m=${id}</code><button class="icon-btn" data-copy="${esc(siteUrl())}?m=${id}">Kopier</button></div>
-        <button class="linklike" data-action="switch-user">Ikke ${esc(row.name)}? Bytt person</button>
-      </section>` : ''}
-    </main>`;
   }
 
   function viewAdmin() {
@@ -625,29 +597,11 @@
       </section>
 
       <section class="panel">
-        <h2>QR-kode</h2>
-        <p class="hint">Alle skanner samme kode. Første gang velger man navnet sitt, deretter husker telefonen det.</p>
-        <div class="qr-wrap">
-          <div class="poster">
-            <p class="poster-title">Ukas vask</p>
-            <div class="qr">${qrSVG(siteUrl())}</div>
-            <p class="poster-sub">Skann med kameraet</p>
-          </div>
-          <div class="stack">
-            <div class="copy-row"><code>${esc(siteUrl())}</code><button class="icon-btn" data-copy="${esc(siteUrl())}">Kopier</button></div>
-            <button class="btn btn--ghost" data-action="print">Skriv ut plakat</button>
-          </div>
-        </div>
+        <h2>Varslingsemner (ntfy)</h2>
+        <p class="hint">Hver person abonnerer på sitt emne i ntfy-appen. De finner det selv ved å trykke på navnet sitt øverst.</p>
+        <ul class="absence-list">${MEMBERS.map((m) => `<li><span class="absence-dates"><strong>${esc(m.name)}</strong><span>${esc(topicFor(m.id) || 'Ikke satt opp')}</span></span></li>`).join('')}</ul>
       </section>
     </main>`;
-  }
-
-  function qrSVG(text) {
-    if (typeof window.qrcode !== 'function') return `<p class="empty">QR-biblioteket lastet ikke. Sjekk nettet.</p>`;
-    const qr = window.qrcode(0, 'M');
-    qr.addData(text);
-    qr.make();
-    return qr.createSvgTag({ cellSize: 6, margin: 2, scalable: true, alt: 'QR-kode til Vaskelista' });
   }
 
   function readRotationForm() {
@@ -751,15 +705,30 @@
     try { await navigator.clipboard.writeText(text); toast('Kopiert', 'ok'); } catch { toast(text); }
   }
 
+  async function sendTestNotification() {
+    const topic = topicFor(state.me);
+    if (!topic) return;
+    try {
+      const res = await fetch(`${NTFY_SERVER}/${encodeURIComponent(topic)}`, {
+        method: 'POST',
+        headers: { Title: 'Vaskelista', Tags: 'white_check_mark' },
+        body: `Testvarsel til ${memberName(state.me)}. Det virker! Søndag kl. 18 kommer det et varsel hvis du ikke har vasket.`,
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      toast('Testvarsel sendt. Sjekk telefonen.', 'ok');
+    } catch {
+      toast('Fikk ikke sendt testvarselet. Prøv igjen.', 'err');
+    }
+  }
+
   function setView(v) {
     state.view = v;
+    if (v !== 'ntfy') state.ntfyFirst = false;
     if (v === 'admin') history.replaceState(null, '', '#admin');
     else if (location.hash) history.replaceState(null, '', location.pathname);
     render();
     window.scrollTo(0, 0);
   }
-
-  const resetOnboard = () => { state.onboard = { step: 1, memberId: null, editing: false }; };
 
   document.addEventListener('click', (ev) => {
     const copyBtn = ev.target.closest('[data-copy]');
@@ -775,12 +744,19 @@
     if (pick) {
       const id = pick.dataset.pick;
       if (memberRow(id)) {
-        state.me = id; LS.set('vask.me', id); resetOnboard();
+        state.me = id; LS.set('vask.me', id);
         toast(`Velkommen tilbake, ${memberName(id)}`, 'ok');
+        setView('home');
       } else {
-        state.onboard = { step: 2, memberId: id, editing: false };
+        run(() => api.saveMember({ id, name: memberName(id) })).then((ok) => {
+          if (!ok) return;
+          state.me = id; LS.set('vask.me', id);
+          state.ntfyFirst = true;
+          state.view = 'ntfy';
+          render();
+          window.scrollTo(0, 0);
+        });
       }
-      render();
       return;
     }
 
@@ -792,10 +768,10 @@
       state.modal = null; render(); return;
     }
     if (a === 'reload') { state.loadError = null; refresh(); return; }
-    if (a === 'demo-reset') { api.reset(); LS.del('vask.me'); state.me = null; resetOnboard(); refresh(); return; }
-    if (a === 'edit-profile') { state.onboard = { step: 2, memberId: state.me, editing: true }; render(); window.scrollTo(0, 0); return; }
-    if (a === 'cancel-edit') { resetOnboard(); render(); return; }
-    if (a === 'onboard-back' || a === 'switch-user') { LS.del('vask.me'); state.me = null; resetOnboard(); render(); return; }
+    if (a === 'demo-reset') { api.reset(); LS.del('vask.me'); state.me = null; state.view = 'home'; refresh(); return; }
+    if (a === 'switch-user') { LS.del('vask.me'); state.me = null; setView('home'); return; }
+    if (a === 'ntfy-test') { sendTestNotification(); return; }
+    if (a === 'ntfy-done') { setView('home'); return; }
     if (a === 'show-board') { state.modal = 'board'; render(); $('#modal-close')?.focus(); return; }
     if (a === 'complete') {
       const ctx = weekContext();
@@ -807,8 +783,7 @@
       return;
     }
     if (a === 'undo') { run(() => api.undo(state.me, weekContext().weekStart), 'Avkrysningen er fjernet'); return; }
-    if (a === 'admin-logout') { SS.del('vask.pin'); state.pin = null; render(); return; }
-    if (a === 'print') { window.print(); }
+    if (a === 'admin-logout') { SS.del('vask.pin'); state.pin = null; render(); }
   });
 
   document.addEventListener('keydown', (ev) => {
@@ -824,27 +799,6 @@
   document.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const form = ev.target;
-
-    if (form.id === 'profile-form') {
-      const phone = normalizePhone($('#phone').value);
-      const err = $('#phone-error');
-      if (!/^\+?\d{8,15}$/.test(phone)) {
-        err.textContent = 'Skriv inn et gyldig telefonnummer, for eksempel 912 34 567.';
-        err.hidden = false;
-        $('#phone').focus();
-        return;
-      }
-      const character = form.querySelector('input[name="character"]:checked')?.value;
-      if (!character) { toast('Velg en figur', 'err'); return; }
-      const id = state.onboard.memberId;
-      const wasNew = !memberRow(id);
-      const ok = await run(() => api.saveMember({ id, name: memberName(id), phone, character }), wasNew ? `Velkommen, ${memberName(id)}` : 'Profilen er lagret');
-      if (ok) {
-        state.me = id; LS.set('vask.me', id); resetOnboard(); state.view = 'home';
-        render(); window.scrollTo(0, 0);
-      }
-      return;
-    }
 
     if (form.id === 'absence-form') {
       const from = $('#abs-from').value;

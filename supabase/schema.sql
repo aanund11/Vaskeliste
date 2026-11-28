@@ -211,11 +211,15 @@ begin
   update zones set name = p_name, tasks = p_tasks where id = p_id;
 end $$;
 
--- ─── Påminnelse: hvem har ikke vasket denne uka? ─────────────────────────────
--- Kalles av Snarvei-automasjonen på iPhone søndag kl. 14.
--- Returnerer [{ name, phone, zone, message }] for alle som skal vaske og ikke er ferdige.
--- De som er borte får ingen melding.
+-- ─── Påminnelser via ntfy ────────────────────────────────────────────────────
+-- Hver person abonnerer på emnet <ntfy_prefix>-<id> i ntfy-appen (f.eks. vaskelista-3f9a1c2b7d-olav).
+-- Prefikset lages tilfeldig, så emnene er vanskelige å gjette.
 
+alter table settings add column if not exists ntfy_prefix text not null
+  default ('vaskelista-' || substr(md5(random()::text || clock_timestamp()::text), 1, 10));
+
+-- Hvem har ikke vasket denne uka? Returnerer [{ id, name, zone, topic, title, message }].
+-- De som er borte er ikke med.
 create or replace function missing_this_week() returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 declare
@@ -231,7 +235,7 @@ declare
     '%1$s! Støvdottene i %2$s har dannet en egen regjering og krever selvstyre. Bare du kan stoppe dem før søndag er over.',
     'BREAKING: Forskere fra NTNU har funnet en ny livsform i %2$s. Den ser sulten ut. %1$s, du er menneskehetens siste håp.',
     'Hei %1$s. Dette er %2$s. Jeg har ikke sett en klut siden forrige uke. Jeg er ikke sint, bare skuffet. Svært skuffet.',
-    '%1$s, figuren din på scoreboardet har begynt å lukte. Fluene har allerede booket rom. Redd den: vask %2$s i dag.',
+    '%1$s, naboene har begynt å spørre om lukten fra %2$s. Vi har sagt at det er et kunstprosjekt. Det holder ikke lenge.',
     'Varsel om ekstremvær: 100 %% sannsynlighet for skitt i %2$s. %1$s bes evakuere sofaen og finne fram vaskebøtta.'
   ];
 begin
@@ -239,33 +243,60 @@ begin
   if wk < s.start_monday then return res; end if;   -- rulleringen har ikke startet
 
   for r in
-    select mb.id, mb.name, mb.phone, z.name as zone_name
+    select wa.out_member as id,
+           case wa.out_member when 'alexander' then 'Alexander' when 'olav' then 'Olav'
+                              when 'aanund' then 'Ånund' else 'Simon' end as name,
+           z.name as zone_name
       from week_assignment(wk) wa
-      join members mb on mb.id = wa.out_member
-      join zones   z  on z.id  = wa.out_zone
-     where mb.phone is not null and mb.phone <> ''
-       and not exists (select 1 from completions c where c.member_id = mb.id and c.week_start = wk)
+      join zones z on z.id = wa.out_zone
+     where not exists (select 1 from completions c where c.member_id = wa.out_member and c.week_start = wk)
   loop
     n := n + 1;
-    body := format(
-      lines[1 + ((((wk - s.start_monday) / 7) + n) % array_length(lines, 1))],
-      r.name, r.zone_name
-    );
+    body := format(lines[1 + ((((wk - s.start_monday) / 7) + n) % array_length(lines, 1))], r.name, r.zone_name);
     res := res || jsonb_build_object(
+      'id',    r.id,
       'name',  r.name,
-      'phone', r.phone,
       'zone',  r.zone_name,
+      'topic', s.ntfy_prefix || '-' || r.id,
+      'title', '🤖 Automatisk melding fra Vaskelista',
       'message',
-        '🤖 AUTOMATISK MELDING FRA VASKELISTA' || chr(10) || chr(10) ||
         body || chr(10) || chr(10) ||
-        'Frist: i kveld kl. 23.59.' ||
-        case when s.site_url is not null then ' Trykk «Ferdig» her: ' || s.site_url else '' end ||
-        chr(10) || chr(10) ||
-        '(Denne meldingen er generert av en robot og sendt automatisk. Ingen i kollektivet har skrevet den, og ingen er egentlig så dramatiske.)'
+        'Frist: i kveld kl. 23.59. Trykk på varselet og så «Ferdig» når du er ferdig.' || chr(10) || chr(10) ||
+        '(Generert og sendt automatisk av en robot. Ingen i kollektivet har skrevet dette, og ingen er egentlig så dramatiske.)',
+      'click', s.site_url
     );
   end loop;
   return res;
 end $$;
+
+-- Sender varslene. Kjøres av pg_cron søndag kl. 16 og 17 UTC; sender bare når klokka er 18 i Norge
+-- (dekker både vinter- og sommertid). Test manuelt med: select send_reminders(true);
+create extension if not exists pg_net;
+create extension if not exists pg_cron;
+
+create or replace function send_reminders(p_force boolean default false) returns int
+language plpgsql security definer set search_path = public as $$
+declare
+  m jsonb;
+  n int := 0;
+begin
+  if not p_force and extract(hour from now() at time zone 'Europe/Oslo') <> 18 then return 0; end if;
+  for m in select * from jsonb_array_elements(missing_this_week()) loop
+    perform net.http_post(
+      url     := 'https://ntfy.sh/',
+      body    := jsonb_strip_nulls(jsonb_build_object(
+                   'topic', m ->> 'topic', 'title', m ->> 'title', 'message', m ->> 'message',
+                   'priority', 4, 'click', m ->> 'click')),
+      headers := '{"Content-Type": "application/json"}'::jsonb
+    );
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+
+revoke execute on function send_reminders(boolean) from public, anon, authenticated;
+
+select cron.schedule('vaskelista-paaminnelse', '0 16,17 * * 0', $cron$select public.send_reminders()$cron$);
 
 grant execute on function current_week_start()                                to anon;
 grant execute on function is_away(text, date)                                 to anon;

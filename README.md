@@ -2,7 +2,8 @@
 
 Ukentlig vaskeliste for kollektivet (Alexander, Olav, Ånund og Simon).
 Man skanner en QR-kode, velger navnet sitt første gang og ser hvilken sone man har, hva som må gjøres og hvor lenge det er igjen.
-Sonene byttes hver 2. uke. Når man trykker «Ferdig», vises scoreboardet: den med høyest andel vaskede uker får en blank figur, den med lavest får en skitten figur med fluer.
+Sonene byttes hver 2. uke. Når man trykker «Ferdig», vises scoreboardet, rangert etter andel vaskede uker (fra «Skinnende ren» til «Skitten og sur»).
+Første gang man logger inn, får man en knapp for å laste ned **ntfy**, som gir et automatisk varsel søndag kl. 18 hvis man ikke har vasket.
 
 **Fravær:** under «Min uke» legger man inn fra- og til-dato (f.eks. juleferie). Er man borte minst 4 av ukas 7 dager, slipper man den uka.
 De som er hjemme vasker da bare de viktigste sonene (standard: Bad oppe → Bad nede → Kjøkken → Fellesareal). Den som har en sone som fortsatt skal vaskes, beholder den. De andre flyttes til den viktigste ledige sonen. Ingen får mer enn én sone.
@@ -15,9 +16,9 @@ Står `config.js` tom, kjører siden i **demomodus** med eksempeldata i nettlese
 | Fil | Innhold |
 |---|---|
 | `index.html`, `style.css`, `app.js` | Selve siden |
-| `characters.js` | De seks karakterene i fire tilstander |
 | `config.js` | Supabase-adresse og -nøkkel |
-| `supabase/schema.sql` | Tabeller, tilgangsregler, admin-funksjoner og påminnelsesfunksjonen |
+| `supabase/schema.sql` | Tabeller, tilgangsregler, admin-funksjoner og automatiske ntfy-varsler |
+| `print/` | QR-plakaten |
 
 ## 1. Sett opp Supabase (ca. 10 min)
 
@@ -49,41 +50,32 @@ Etter et minutt ligger siden på **https://aanund11.github.io/Vaskeliste/**, og 
 1. Åpne siden, trykk **Admin** nederst og skriv inn PIN-en.
 2. **Rullering:** velg første mandag og hvem som starter på hvilken sone. Tabellen viser de neste åtte ukene. Trykk **Lagre rullering** (dette lagrer også sidens adresse, som brukes i påminnelsen).
 3. **Oppgaver per sone:** én oppgave per linje, og trykk **Lagre sone N**.
-4. **QR-kode:** trykk **Skriv ut plakat** og heng den opp.
+4. **QR-kode:** skriv ut `print/vaskelista-plakat.pdf` og heng den opp.
 
-Alle får også en personlig lenke (`…/vaskeliste/?m=olav`) under profilen sin. Den logger dem rett inn, også på en ny telefon.
+Alle får også en personlig lenke (`…/Vaskeliste/?m=olav`) når de trykker på navnet sitt øverst. Den logger dem rett inn, også på en ny telefon.
 
-## 4. Påminnelse søndag kl. 14 (Snarveier på din iPhone)
+## 4. Varsler søndag kl. 18 (ntfy)
 
-Supabase-funksjonen `missing_this_week` returnerer alle som ikke har trykket «Ferdig» denne uka, med telefonnummer og en ferdig skrevet melding.
-Meldingen starter med **«🤖 AUTOMATISK MELDING FRA VASKELISTA»**, er en overdreven standardtekst som varierer fra uke til uke, og slutter med at den er generert av en robot og at ingen i kollektivet har skrevet den.
-Det er din iPhone som sender den, gratis som iMessage eller SMS.
+Supabase sender varslene selv via [ntfy.sh](https://ntfy.sh). Ingen telefon trenger å stå på.
 
-**Opprett automasjonen:**
+- Hver person har sitt eget emne, `<ntfy_prefix>-<id>` (f.eks. `vaskelista-3f9a1c2b7d-olav`). Prefikset lages tilfeldig når `schema.sql` kjøres, så emnene er vanskelige å gjette.
+- Første gang man velger navnet sitt, vises en knapp til ntfy i App Store, emnet med kopiknapp og en knapp for testvarsel. Siden finnes senere ved å trykke på navnet øverst.
+- `pg_cron` kjører `send_reminders()` søndager kl. 16 og 17 UTC, og funksjonen sender bare når klokka er 18 i Norge (dekker sommer- og vintertid). De som er borte eller har trykket «Ferdig», får ingen melding.
+- Meldingen har tittelen **«🤖 Automatisk melding fra Vaskelista»**, en overdreven tekst som varierer fra uke til uke, og en linje om at den er generert av en robot og ikke skrevet av noen i kollektivet. Trykker man på varselet, åpnes siden.
 
-1. Åpne **Snarveier → Automatisering → +** (Ny automatisering) → **Tidspunkt**.
-2. Velg **14:00**, **Ukentlig**, bare **søndag**. Velg **Kjør umiddelbart** og slå av **Varsle når den kjøres**. Trykk **Neste → Ny tom snarvei**.
-3. Legg til handlingene:
-   1. **Hent innhold i URL**
-      - URL: `https://<prosjekt>.supabase.co/rest/v1/rpc/missing_this_week`
-      - Vis mer → Metode: **POST**
-      - Overskrifter: `apikey` = *anon-nøkkelen*, `Content-Type` = `application/json`
-      - Forespørselsinnhold: **JSON** (tomt)
-   2. **Gjenta med hvert objekt** i *Innhold i URL*
-   3. Inni løkken: **Hent ordbokverdi** → *Verdi* for nøkkel `phone` i *Gjentaobjekt*
-   4. **Hent ordbokverdi** → *Verdi* for nøkkel `message` i *Gjentaobjekt*
-   5. **Send melding**: melding = *Ordbokverdi* (message), mottakere = *Ordbokverdi* (phone). Slå av **Vis når kjøres**.
-4. Test den ved å trykke ▶︎ på snarveien en dag noen ikke har trykket «Ferdig». (Uten mottakere sender den ingenting.)
+**Test utsendelsen** i Supabase → SQL Editor (sender til alle som ikke er ferdige denne uka, uansett klokkeslett):
 
-Du kan også teste funksjonen fra Mac:
-
-```bash
-curl -s -X POST "https://<prosjekt>.supabase.co/rest/v1/rpc/missing_this_week" -H "apikey: <anon-nøkkel>" -H "Content-Type: application/json" -d '{}'
+```sql
+select send_reminders(true);
 ```
 
-**Begrensninger:** telefonen må være på og ha nett søndag kl. 14. Meldingen sendes fra ditt nummer, derfor står det tydelig at det er en automatisk robotmelding. Står du selv på lista, sender den til ditt eget nummer.
+Se hvem som ville fått varsel, uten å sende noe:
+
+```sql
+select missing_this_week();
+```
 
 ## Om sikkerhet
 
-Dette er en kollektivside, ikke en bank. Alle med lenken kan se navn, telefonnummer og scoreboard, og kan krysse av for hvem som helst (bare for inneværende uke).
+Dette er en kollektivside, ikke en bank. Alle med lenken kan se navn, ntfy-emner og scoreboard, og kan krysse av for hvem som helst (bare for inneværende uke).
 Rullering, soner og oppgaver kan bare endres med admin-PIN-en, som sjekkes i databasen og aldri sendes til nettleseren.
