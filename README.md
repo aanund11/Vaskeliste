@@ -37,12 +37,12 @@ Står `config.js` tom, kjører siden i **demomodus** med eksempeldata i nettlese
 Repoet ligger på skolekontoen `aanund11` og pushes via SSH-aliaset `github-skole`:
 
 ```bash
-git remote add origin git@github-skole:aanund11/vaskeliste.git
+git remote add origin git@github-skole:aanund11/Vaskeliste.git
 git push -u origin main
 ```
 
 Gå så til **Settings → Pages → Source: Deploy from a branch → main / (root)**.
-Etter et minutt ligger siden på **https://aanund11.github.io/vaskeliste/**, og det er den adressen QR-plakaten i `print/` peker til.
+Etter et minutt ligger siden på **https://aanund11.github.io/Vaskeliste/**, og det er den adressen QR-plakaten i `print/` peker til.
 
 ## 3. Første gangs oppsett på siden
 
