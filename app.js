@@ -385,6 +385,24 @@
     </main>`;
   }
 
+  // Avkrysning per oppgave lagres lokalt per person, uke og sone.
+  const checksKey = (me, week, zoneId) => `vask.checks.${me}.${week}.${zoneId}`;
+  const getChecks = (me, week, zoneId) => { try { const v = JSON.parse(LS.get(checksKey(me, week, zoneId)) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
+  const setChecks = (me, week, zoneId, list) => LS.set(checksKey(me, week, zoneId), JSON.stringify(list));
+
+  function onTaskToggle(input) {
+    const list = input.closest('.tasks--check');
+    const zone = zoneById(Number(list.dataset.zone));
+    const week = weekContext().weekStart;
+    const checked = [...list.querySelectorAll('input[data-task]')].filter((el) => el.checked).map((el) => zone.tasks[Number(el.dataset.task)]);
+    setChecks(state.me, week, zone.id, checked);
+    input.closest('li').classList.toggle('is-checked', input.checked);
+    const all = checked.length === zone.tasks.length;
+    const count = $('#task-count'); if (count) count.textContent = `${checked.length} av ${zone.tasks.length}`;
+    const btn = $('#complete-btn'); if (btn) btn.disabled = state.busy || !all;
+    const hint = $('#complete-hint'); if (hint) hint.hidden = all;
+  }
+
   function viewHome() {
     const ctx = weekContext();
     const a = weekAssign(ctx.monday);
@@ -424,16 +442,28 @@
       }
     }
 
-    const tasks = zone.tasks.length
-      ? `<ol class="tasks">${zone.tasks.map((t) => `<li>${esc(t)}</li>`).join('')}</ol>`
-      : `<p class="empty">Oppgavene for denne sonen er ikke lagt inn ennå.</p>`;
+    const checkable = !a.before && !done;
+    const checks = checkable ? getChecks(me, ctx.weekStart, zoneId) : null;
+    const nChecked = checks ? zone.tasks.filter((t) => checks.includes(t)).length : 0;
+    const allChecked = nChecked === zone.tasks.length;
+    const tasks = !zone.tasks.length
+      ? `<p class="empty">Oppgavene for denne sonen er ikke lagt inn ennå.</p>`
+      : checkable
+        ? `<ul class="tasks tasks--check" data-zone="${zoneId}">${zone.tasks.map((t, i) => {
+            const on = checks.includes(t);
+            return `<li class="${on ? 'is-checked' : ''}"><label><input type="checkbox" data-task="${i}" ${on ? 'checked' : ''}><span>${esc(t)}</span></label></li>`;
+          }).join('')}</ul>`
+        : `<ul class="tasks tasks--check">${zone.tasks.map((t) => `<li class="${done ? 'is-checked' : ''}"><label><input type="checkbox" ${done ? 'checked' : ''} disabled><span>${esc(t)}</span></label></li>`).join('')}</ul>`;
+    const taskCount = checkable && zone.tasks.length
+      ? `<span class="task-count" id="task-count">${nChecked} av ${zone.tasks.length}</span>` : '';
 
     let action = '';
     if (!a.before) {
       action = done
         ? `<div class="done-row"><button class="btn btn--ghost" data-action="show-board">Se scoreboard</button>
              <button class="linklike" data-action="undo">Angre</button></div>`
-        : `<button class="btn btn--primary btn--big" data-action="complete" ${state.busy ? 'disabled' : ''}>Ferdig med ${esc(zone.name.toLowerCase())}</button>`;
+        : `<div class="complete-wrap"><button class="btn btn--primary btn--big" data-action="complete" id="complete-btn" ${state.busy || !allChecked ? 'disabled' : ''}>Ferdig med ${esc(zone.name.toLowerCase())}</button>
+             <p class="hint complete-hint" id="complete-hint" ${allChecked ? 'hidden' : ''}>Kryss av alle oppgavene for å bli ferdig.</p></div>`;
     }
 
     return `<main class="stack">
@@ -442,7 +472,7 @@
         ${notice}
         <div class="zone-meta">${meta}</div>
       </section>
-      <section class="panel"><h2>Oppgaver</h2>${tasks}</section>
+      <section class="panel"><div class="panel-head"><h2>Oppgaver</h2>${taskCount}</div>${tasks}</section>
       ${action}
       ${absencePanel()}
     </main>`;
@@ -777,6 +807,9 @@
       const ctx = weekContext();
       const zone = weekAssign(ctx.monday).zones[state.me];
       if (zone === null || zone === undefined) return;
+      const need = zoneById(zone).tasks;
+      const have = getChecks(state.me, ctx.weekStart, zone);
+      if (!need.every((t) => have.includes(t))) { toast('Kryss av alle oppgavene først'); return; }
       run(() => api.complete(state.me, ctx.weekStart, zone)).then((ok) => {
         if (ok) { state.modal = 'celebrate'; render(); $('#modal-close')?.focus(); }
       });
@@ -793,6 +826,7 @@
   document.addEventListener('input', onRotationEdit);
   document.addEventListener('change', (ev) => {
     onRotationEdit(ev);
+    if (ev.target.matches('.tasks--check input[data-task]')) { onTaskToggle(ev.target); return; }
     if (ev.target.id === 'abs-from') { const to = $('#abs-to'); to.min = ev.target.value; if (!to.value || to.value < ev.target.value) to.value = ev.target.value; }
   });
 

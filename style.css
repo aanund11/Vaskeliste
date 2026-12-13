@@ -107,6 +107,21 @@ img, svg { max-width: 100%; }
 .tasks li { counter-increment: t; display: grid; grid-template-columns: 22px 1fr; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
 .tasks li:first-child { border-top: 0; padding-top: 2px; }
 .tasks li::before { content: counter(t); color: var(--faint); font-variant-numeric: tabular-nums; font-size: .85rem; padding-top: .1em; }
+.tasks--check li { display: block; padding: 0; }
+.tasks--check li:first-child { padding-top: 0; }
+.tasks--check li::before { content: none; }
+.tasks--check label { display: grid; grid-template-columns: 22px 1fr; gap: 12px; align-items: start; padding: 12px 0; cursor: pointer; }
+.tasks--check input { appearance: none; -webkit-appearance: none; width: 20px; height: 20px; margin: 1px 0 0; border: 1.5px solid var(--faint); border-radius: 6px; display: grid; place-items: center; cursor: pointer; transition: background .15s, border-color .15s; }
+.tasks--check input::after { content: ""; width: 10px; height: 6px; border-left: 2px solid var(--accent-ink); border-bottom: 2px solid var(--accent-ink); transform: translateY(-1px) rotate(-45deg); opacity: 0; }
+.tasks--check input:checked { background: var(--accent); border-color: var(--accent); }
+.tasks--check input:checked::after { opacity: 1; }
+.tasks--check input:disabled { cursor: default; }
+.tasks--check input:disabled + span { cursor: default; }
+.tasks--check li.is-checked span { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--faint); }
+.task-count { color: var(--muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
+.complete-wrap { display: flex; flex-direction: column; gap: 8px; }
+.complete-hint { text-align: center; }
+.complete-wrap .btn:disabled { cursor: not-allowed; }
 
 /* Knapper */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border-radius: var(--radius-sm); padding: 11px 18px; font-weight: 600; cursor: pointer; border: 1px solid transparent; transition: background .15s, border-color .15s, transform .1s; }
