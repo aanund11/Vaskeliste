@@ -211,6 +211,29 @@ begin
   update zones set name = p_name, tasks = p_tasks where id = p_id;
 end $$;
 
+-- Etterregistrer (eller fjern) en vask i en tidligere uke. Sonen hentes fra fordelingen den uka.
+create or replace function admin_set_completion(p_pin text, p_member text, p_week date, p_done boolean)
+returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  z int;
+begin
+  if not admin_check(p_pin) then raise exception 'Feil PIN-kode'; end if;
+  if extract(isodow from p_week) <> 1
+     or p_week >= current_week_start()
+     or p_week < (select start_monday from settings where id = 1) then
+    raise exception 'Velg en tidligere uke i rulleringen';
+  end if;
+  if not p_done then
+    delete from completions where member_id = p_member and week_start = p_week;
+    return;
+  end if;
+  select out_zone into z from week_assignment(p_week) where out_member = p_member;
+  if z is null then raise exception 'Personen var borte den uka'; end if;
+  insert into completions (member_id, week_start, zone_id) values (p_member, p_week, z)
+  on conflict do nothing;
+end $$;
+
 -- ─── Påminnelser via ntfy ────────────────────────────────────────────────────
 -- Hver person abonnerer på emnet <ntfy_prefix>-<id> i ntfy-appen (f.eks. vaskelista-3f9a1c2b7d-olav).
 -- Prefikset lages tilfeldig, så emnene er vanskelige å gjette.
@@ -304,4 +327,5 @@ grant execute on function week_assignment(date)                               to
 grant execute on function admin_check(text)                                   to anon;
 grant execute on function admin_save_settings(text, date, jsonb, text, jsonb) to anon;
 grant execute on function admin_save_zone(text, int, text, jsonb)             to anon;
+grant execute on function admin_set_completion(text, text, date, boolean)    to anon;
 grant execute on function missing_this_week()                                 to anon;

@@ -127,6 +127,7 @@ img, svg { max-width: 100%; }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border-radius: var(--radius-sm); padding: 11px 18px; font-weight: 600; cursor: pointer; border: 1px solid transparent; transition: background .15s, border-color .15s, transform .1s; }
 .btn:active { transform: scale(.99); }
 .btn:disabled { opacity: .55; cursor: progress; }
+.btn--sm { padding: 7px 13px; font-size: .86rem; }
 .btn--primary { background: var(--accent); color: var(--accent-ink); }
 .btn--primary:hover { background: #B6C1FF; }
 .btn--ghost { background: transparent; border-color: var(--line); }

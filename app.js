@@ -146,6 +146,9 @@
       async adminSaveZone(pin, id, name, tasks) {
         ok(await sb.rpc('admin_save_zone', { p_pin: pin, p_id: id, p_name: name, p_tasks: tasks }));
       },
+      async adminSetCompletion(pin, memberId, weekStart, done) {
+        ok(await sb.rpc('admin_set_completion', { p_pin: pin, p_member: memberId, p_week: weekStart, p_done: done }));
+      },
     };
   }
 
@@ -216,6 +219,15 @@
         db.zones = db.zones.map((z) => (z.id === id ? { id, name, tasks } : z));
         save();
       },
+      async adminSetCompletion(pin, memberId, weekStart, done) {
+        if (pin !== PIN) throw new Error('Feil PIN-kode');
+        db.completions = db.completions.filter((c) => !(c.memberId === memberId && c.weekStart === weekStart));
+        if (done) {
+          const zoneId = assignment(db.settings, db.absences, fromISO(weekStart)).zones[memberId];
+          db.completions.push({ memberId, weekStart, zoneId, completedAt: new Date().toISOString() });
+        }
+        save();
+      },
       reset() { db = seed(); save(); },
     };
   }
@@ -232,6 +244,7 @@
     view: 'home',
     ntfyFirst: false,
     pin: SS.get('vask.pin'),
+    pastWeek: null, // uka som vises under «Tidligere uker» i Admin
     modal: null,
     busy: false,
   };
@@ -556,6 +569,41 @@
       </li>`).join('')}</ol>`;
   }
 
+  // Tidligere uker i rulleringen, nyeste først
+  function pastWeeks() {
+    const start = fromISO(state.data.settings.startMonday);
+    const n = Math.max(0, weeksBetween(start, weekContext().monday));
+    return Array.from({ length: n }, (_, i) => addDays(start, 7 * (n - 1 - i)));
+  }
+
+  function pastWeekRows() {
+    const weeks = pastWeeks();
+    const monday = weeks.find((w) => toISO(w) === state.pastWeek) || weeks[0];
+    const week = toISO(monday);
+    const a = weekAssign(monday);
+    return MEMBERS.map((m) => {
+      const done = completionFor(m.id, week);
+      const z = done ? done.zoneId : a.zones[m.id];
+      const btn = (on, label) => `<button type="button" class="${on ? 'btn btn--ghost btn--sm' : 'icon-btn'}" data-past-member="${m.id}" data-past-week="${week}" data-past-done="${on}" aria-label="${label} vask for ${esc(m.name)}">${label}</button>`;
+      const right = done ? `<span class="pill pill--done">Ferdig</span>${btn(false, 'Fjern')}`
+        : z === null ? `<span class="pill pill--away">Borte</span>`
+        : btn(true, 'Registrer');
+      return `<li class="week-row"><div class="week-who"><strong>${esc(m.name)}</strong>
+        <span class="week-zone">${z === null ? '–' : esc(zoneById(z).name)}</span></div>${right}</li>`;
+    }).join('');
+  }
+
+  function pastWeeksPanel() {
+    const weeks = pastWeeks();
+    const body = weeks.length
+      ? `<p class="hint">Glemte noen å trykke «Ferdig»? Registrer vasken her.</p>
+        <div class="field"><label for="past-week">Uke</label>
+          <select id="past-week">${weeks.map((w) => `<option value="${toISO(w)}" ${toISO(w) === state.pastWeek ? 'selected' : ''}>Uke ${isoWeek(w)} · ${fmtShort(w)}–${fmtShort(addDays(w, 6))}</option>`).join('')}</select></div>
+        <ul class="week-list" id="past-rows">${pastWeekRows()}</ul>`
+      : '<p class="empty">Ingen tidligere uker ennå.</p>';
+    return `<section class="panel"><h2>Tidligere uker</h2>${body}</section>`;
+  }
+
   function viewAdmin() {
     if (!state.pin) {
       return `<main class="stack narrow">
@@ -580,6 +628,8 @@
     return `<main class="stack">
       <div class="admin-head"><button class="linklike back" data-view="home">← Tilbake</button><button class="linklike" data-action="admin-logout">Lås</button></div>
       <h1 class="page-title">Admin</h1>
+
+      ${pastWeeksPanel()}
 
       <section class="panel">
         <h2>Rullering</h2>
@@ -770,6 +820,14 @@
     const delAbs = ev.target.closest('[data-delete-absence]');
     if (delAbs) { run(() => api.deleteAbsence(delAbs.dataset.deleteAbsence), 'Fraværet er fjernet'); return; }
 
+    const past = ev.target.closest('[data-past-member]');
+    if (past) {
+      const { pastMember, pastWeek, pastDone } = past.dataset;
+      const on = pastDone === 'true';
+      run(() => api.adminSetCompletion(state.pin, pastMember, pastWeek, on), `Vasken til ${memberName(pastMember)} er ${on ? 'registrert' : 'fjernet'}`);
+      return;
+    }
+
     const pick = ev.target.closest('[data-pick]');
     if (pick) {
       const id = pick.dataset.pick;
@@ -827,6 +885,7 @@
   document.addEventListener('change', (ev) => {
     onRotationEdit(ev);
     if (ev.target.matches('.tasks--check input[data-task]')) { onTaskToggle(ev.target); return; }
+    if (ev.target.id === 'past-week') { state.pastWeek = ev.target.value; $('#past-rows').innerHTML = pastWeekRows(); return; }
     if (ev.target.id === 'abs-from') { const to = $('#abs-to'); to.min = ev.target.value; if (!to.value || to.value < ev.target.value) to.value = ev.target.value; }
   });
 

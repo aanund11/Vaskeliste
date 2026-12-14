@@ -50,7 +50,8 @@ Etter et minutt ligger siden på **https://aanund11.github.io/Vaskeliste/**, og 
 1. Åpne siden, trykk **Admin** nederst og skriv inn PIN-en.
 2. **Rullering:** velg første mandag og hvem som starter på hvilken sone. Tabellen viser de neste åtte ukene. Trykk **Lagre rullering** (dette lagrer også sidens adresse, som brukes i påminnelsen).
 3. **Oppgaver per sone:** én oppgave per linje, og trykk **Lagre sone N**.
-4. **QR-kode:** skriv ut `print/vaskelista-plakat.pdf` og heng den opp.
+4. **Tidligere uker:** glemte noen å trykke «Ferdig», velg uka og trykk **Registrer** ved navnet.
+5. **QR-kode:** skriv ut `print/vaskelista-plakat.pdf` og heng den opp.
 
 Alle får også en personlig lenke (`…/Vaskeliste/?m=olav`) når de trykker på navnet sitt øverst. Den logger dem rett inn, også på en ny telefon.
 
@@ -78,4 +79,4 @@ select missing_this_week();
 ## Om sikkerhet
 
 Dette er en kollektivside, ikke en bank. Alle med lenken kan se navn, ntfy-emner og scoreboard, og kan krysse av for hvem som helst (bare for inneværende uke).
-Rullering, soner og oppgaver kan bare endres med admin-PIN-en, som sjekkes i databasen og aldri sendes til nettleseren.
+Rullering, soner, oppgaver og tidligere uker kan bare endres med admin-PIN-en, som sjekkes i databasen og aldri sendes til nettleseren.
